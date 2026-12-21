@@ -126,6 +126,14 @@ final class BitbucketProvider implements GitProvider
     private function request(string $method, string $path, array $options = []): array
     {
         $token = is_callable($this->token) ? ($this->token)() : $this->token;
+        // Null or '' is anonymous, as before. Anything else must be visible
+        // ASCII: a stray newline would otherwise reach the PSR-7 header check,
+        // whose exception message quotes the whole header, token included.
+        // `\z`, not `$`: PCRE's `$` also matches before a trailing newline.
+        if ($token !== null && $token !== '' && (! is_string($token) || preg_match('/^[\x21-\x7E]+\z/', $token) !== 1)) {
+            throw new GitException(GitErrorCode::InvalidArgument, 'The Bitbucket token is not a string, or contains whitespace or control characters, which no Bitbucket token does. Nothing was sent.');
+        }
+        $secret = is_string($token) && strlen($token) >= 8 ? $token : null;
         $options['headers'] = ['Accept' => 'application/json', ...($token ? ['Authorization' => 'Bearer '.$token] : []), ...($options['headers'] ?? [])];
         $options['http_errors'] = false;
         $what = $method.' '.$path;
@@ -134,8 +142,12 @@ final class BitbucketProvider implements GitProvider
             try {
                 $response = $this->client->request($method, rtrim($this->baseUrl, '/').$path, $options);
             } catch (GuzzleException $e) {
-                // Message only: the exception's request carries the credential header.
-                throw new GitException(GitErrorCode::Unknown, "Bitbucket request {$what} could not be completed: {$e->getMessage()}");
+                // Message only, scrubbed: the exception's request carries the
+                // credential header, and its message may quote it.
+                $reason = self::scrub($e->getMessage(), $secret);
+                unset($e);
+
+                throw new GitException(GitErrorCode::Unknown, "Bitbucket request {$what} could not be completed: {$reason}");
             }
             $status = $response->getStatusCode();
             if ($method !== 'GET' || $status < 500 || $status > 599 || $attempt >= self::GET_RETRIES) {
@@ -145,10 +157,16 @@ final class BitbucketProvider implements GitProvider
         }
 
         if ($status >= 400) {
-            throw new GitException(self::errorCode($status), "Bitbucket answered {$what} with {$status}: ".self::errorMessage($response), $status);
+            throw new GitException(self::errorCode($status), "Bitbucket answered {$what} with {$status}: ".self::errorMessage($response, $secret), $status);
         }
 
         return json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    /** Remove this exact token from text, whatever its shape. A server can echo it back. */
+    private static function scrub(string $text, #[\SensitiveParameter] ?string $secret): string
+    {
+        return $secret === null ? $text : str_replace($secret, '[REDACTED]', $text);
     }
 
     /** The fancy-git contract code for a Bitbucket HTTP status, the same table every adapter uses. */
@@ -165,8 +183,12 @@ final class BitbucketProvider implements GitProvider
         };
     }
 
-    /** Bitbucket's error body (`{"type":"error","error":{"message":...}}`), bounded and single-line. */
-    private static function errorMessage(ResponseInterface $response): string
+    /**
+     * Bitbucket's error body (`{"type":"error","error":{"message":...}}`),
+     * bounded and single-line, with the token scrubbed BEFORE it is cut, so a
+     * token straddling the cut cannot survive as a prefix.
+     */
+    private static function errorMessage(ResponseInterface $response, #[\SensitiveParameter] ?string $secret): string
     {
         $message = $response->getReasonPhrase() ?: 'no reason given';
         $content = json_decode((string) $response->getBody(), true);
@@ -175,7 +197,7 @@ final class BitbucketProvider implements GitProvider
         } elseif (is_array($content) && is_string($content['message'] ?? null)) {
             $message = $content['message'];
         }
-        $line = (string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', $message);
+        $line = (string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', self::scrub($message, $secret));
 
         return strlen($line) > 500 ? substr($line, 0, 500).'...' : $line;
     }

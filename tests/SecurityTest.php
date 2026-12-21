@@ -49,15 +49,71 @@ function bbsCaught(callable $call): GitException
     throw new RuntimeException('Expected a GitException, and none was thrown.');
 }
 
+/** Every message in the chain. Not the trace: its frames include the test's own dataset arguments. */
 function bbsEveryText(Throwable $e): string
 {
     $text = '';
     for ($t = $e; $t !== null; $t = $t->getPrevious()) {
-        $text .= $t->getMessage()."\n".$t->getTraceAsString()."\n";
+        $text .= $t->getMessage()."\n";
     }
 
     return $text;
 }
+
+// ---- the token never appears in a message
+
+test('a malformed token is refused before anything is sent, without echoing it', function (mixed $token) {
+    [$provider, $history] = bbsProvider([bbsJson(BBS_REF)], $token);
+
+    $e = bbsCaught(fn () => $provider->repository(BBS_REF));
+
+    expect($e->errorCode)->toBe(GitErrorCode::InvalidArgument)
+        ->and(count($history))->toBe(0)
+        ->and(bbsEveryText($e))->not->toContain('Zq7Lm2Vx9');
+})->with([
+    'trailing newline' => [BBS_TOKEN."\n"],
+    'header injection' => [BBS_TOKEN."\r\nX-Evil: 1"],
+    'inner space' => ['Zq7Lm2Vx9 Pw4-opaque'],
+    'a NUL' => ["Zq7Lm2Vx9\0Pw4-opaque"],
+    'from a callable' => [fn () => BBS_TOKEN."\n"],
+]);
+
+test('a token is still sent as a bearer token, and null stays anonymous', function () {
+    [$provider, $history] = bbsProvider([bbsJson(['values' => []]), bbsJson(['values' => []])]);
+    $provider->checks(BBS_REF, 'main');
+    [$anonymous, $anonymousHistory] = bbsProvider([bbsJson(['values' => []])], null);
+    $anonymous->checks(BBS_REF, 'main');
+
+    expect($history[0]['request']->getHeaderLine('Authorization'))->toBe('Bearer '.BBS_TOKEN)
+        ->and($anonymousHistory[0]['request']->hasHeader('Authorization'))->toBeFalse();
+});
+
+test('an error body that echoes the token is scrubbed', function (array $body, int $status) {
+    [$provider] = bbsProvider([bbsJson($body, $status)]);
+
+    $e = bbsCaught(fn () => $provider->repository(BBS_REF));
+
+    expect($e->getMessage())->not->toContain(BBS_TOKEN)
+        ->and($e->getMessage())->toContain('[REDACTED]');
+})->with([
+    'error.message' => [['type' => 'error', 'error' => ['message' => 'bad credentials '.BBS_TOKEN]], 401],
+    'message' => [['message' => 'twice '.BBS_TOKEN.BBS_TOKEN], 400],
+]);
+
+test('no prefix of the token survives the 500-character cut', function () {
+    [$provider] = bbsProvider([bbsJson(['message' => str_repeat('x', 495).BBS_TOKEN], 401)]);
+
+    expect(bbsCaught(fn () => $provider->repository(BBS_REF))->getMessage())->not->toContain('Zq7Lm');
+});
+
+test('a network failure that names the token is scrubbed', function () {
+    [$provider] = bbsProvider([new ConnectException('proxy refused '.BBS_TOKEN, new Request('GET', 'https://api.bitbucket.org/2.0/x'))]);
+
+    $e = bbsCaught(fn () => $provider->repository(BBS_REF));
+
+    expect($e->getPrevious())->toBeNull()
+        ->and(bbsEveryText($e))->not->toContain(BBS_TOKEN);
+});
 
 // ---- owner, name and refs cannot move the request
 

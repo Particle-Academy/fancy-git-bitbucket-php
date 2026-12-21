@@ -11,6 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The token no longer appears in exception messages.** A token holding a
+  newline (often one read from a file or environment variable) reached the
+  PSR-7 header check, whose `InvalidArgumentException` quoted the whole
+  `Authorization` header, token included, and escaped as a non-`GitException`.
+  A token is now checked before anything is sent: a non-string, or one holding
+  whitespace or a control character, is refused with `invalid_argument` and a
+  message that does not include it. Separately, an error built from
+  Bitbucket's response body, or from a network failure, carried whatever the
+  server or proxy echoed; the token is now scrubbed (`[REDACTED]`) from those
+  messages, before the 500-character cut so no prefix of it survives.
+  `null` and `''` still send an anonymous request.
+
+  **What you must do:** upgrade. If your logs may hold such messages, rotate
+  the token. A token with a trailing newline is now an error rather than a
+  leak: trim it.
 - **An owner, repository name or ref can no longer change which API endpoint a
   request reaches.** `rawurlencode('..')` is still `..`, so an owner, name,
   `head` or `revision` of `.` or `..` moved the request to another path, with
