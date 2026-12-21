@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **An owner, repository name or ref can no longer change which API endpoint a
+  request reaches.** `rawurlencode('..')` is still `..`, so an owner, name,
+  `head` or `revision` of `.` or `..` moved the request to another path, with
+  the token attached. Every operation now refuses, with `invalid_argument` and
+  before anything is sent, an owner or name that is empty, `.`, `..`, or holds
+  a slash, backslash, whitespace or control character, and a ref (`base`,
+  `head`, `revision`) that is empty, holds whitespace or a control character,
+  or has a `.` or `..` component. A workspace UUID (`{…}`) and a ref with a
+  slash are still accepted.
+
+  **What you must do:** upgrade. A real Bitbucket workspace, repository or ref
+  never takes any of these shapes, so valid calls are unaffected; if you pass
+  input from users, catch `invalid_argument` as you would a 404.
+
 ## [0.3.0] — 2026-11-19
 
 ### Changed

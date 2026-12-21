@@ -70,17 +70,50 @@ final class BitbucketProvider implements GitProvider
 
     public function compare(array $ref, string $base, string $head): array
     {
-        $data = $this->request('GET', '/repositories/'.$this->key($ref).'/commits/'.rawurlencode($head), ['query' => ['exclude' => $base]]);
+        self::revision($base, 'base');
+        $data = $this->request('GET', '/repositories/'.$this->key($ref).'/commits/'.self::revision($head, 'head'), ['query' => ['exclude' => $base]]);
         return ['aheadBy' => count($data['values']), 'behindBy' => 0, 'commits' => array_map(static fn (array $commit): array => ['id' => $commit['hash'], 'shortId' => substr($commit['hash'], 0, 7), 'parents' => array_column($commit['parents'], 'hash'), 'authorName' => $commit['author']['raw'] ?? 'unknown', 'authorEmail' => '', 'authoredAt' => $commit['date'], 'subject' => strtok($commit['message'], "\n")], $data['values'])];
     }
 
     public function checks(array $ref, string $revision): array
     {
-        $data = $this->request('GET', '/repositories/'.$this->key($ref).'/commit/'.rawurlencode($revision).'/statuses');
+        $data = $this->request('GET', '/repositories/'.$this->key($ref).'/commit/'.self::revision($revision, 'revision').'/statuses');
         return array_map(static fn (array $status): array => ['id' => $status['key'], 'name' => $status['name'] ?: $status['key'], 'state' => match ($status['state']) { 'SUCCESSFUL' => 'passed', 'INPROGRESS' => 'running', 'STOPPED' => 'cancelled', default => 'failed' }, 'webUrl' => $status['url'] ?? null, 'startedAt' => $status['created_on'] ?? null, 'completedAt' => $status['updated_on'] ?? null], $data['values']);
     }
 
-    private function key(array $ref): string { return rawurlencode($ref['owner']).'/'.rawurlencode($ref['name']); }
+    /**
+     * The owner and name as two encoded path segments. rawurlencode('..') is
+     * `..`, so an owner of `..` would move the request to another endpoint
+     * carrying the same token: anything that is not one plain segment is
+     * refused. A workspace UUID (`{…}`) is fine. The value is not echoed.
+     */
+    private function key(array $ref): string
+    {
+        foreach (['owner' => 'owner (workspace)', 'name' => 'repository name'] as $key => $label) {
+            $value = $ref[$key] ?? null;
+            if (! is_string($value) || $value === '' || $value === '.' || $value === '..' || preg_match('#[/\\\\\x00-\x20\x7F]#', $value) === 1) {
+                throw new GitException(GitErrorCode::InvalidArgument, "Refusing this Bitbucket {$label}: it must be one non-empty path segment, not \".\" or \"..\", with no slash, backslash, whitespace or control character. Nothing was sent.");
+            }
+        }
+
+        return rawurlencode($ref['owner']).'/'.rawurlencode($ref['name']);
+    }
+
+    /**
+     * A revision or ref, encoded as one path segment. Refused when empty, when
+     * it holds whitespace or a control character, or when it has a `.` or `..`
+     * component: git allows none of those in a ref name, and the last would
+     * change the API path. A ref with a slash (`feature/x`) is fine.
+     */
+    private static function revision(string $value, string $label): string
+    {
+        $parts = explode('/', $value);
+        if ($value === '' || in_array('.', $parts, true) || in_array('..', $parts, true) || preg_match('/[\x00-\x20\x7F]/', $value) === 1) {
+            throw new GitException(GitErrorCode::InvalidArgument, "Refusing this {$label}: a ref must be non-empty, with no whitespace, control character or \".\" or \"..\" component. Nothing was sent.");
+        }
+
+        return rawurlencode($value);
+    }
     private function mapReview(array $item): array
     {
         return ['id' => (string) $item['id'], 'number' => $item['id'], 'title' => $item['title'], 'state' => match ($item['state']) { 'MERGED' => 'merged', 'OPEN' => 'open', default => 'closed' }, 'webUrl' => $item['links']['html']['href'], 'sourceBranch' => $item['source']['branch']['name'], 'targetBranch' => $item['destination']['branch']['name'], 'author' => $item['author']['display_name'] ?? 'unknown'];
