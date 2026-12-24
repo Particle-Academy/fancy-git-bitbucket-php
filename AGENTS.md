@@ -11,7 +11,7 @@ composer require particle-academy/fancy-git-bitbucket
 ```
 
 - Requires PHP `^8.4`, `particle-academy/fancy-git` (`>=0.1 <2.0`) and
-  `guzzlehttp/guzzle` `^7.15.1`; Composer pulls them in.
+  `guzzlehttp/guzzle` `^7.19.1`; Composer pulls them in.
 
 ## Find it on the Fancy MCP server
 
