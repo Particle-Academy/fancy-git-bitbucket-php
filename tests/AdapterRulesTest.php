@@ -113,3 +113,41 @@ test('a limit within the range is sent as it is', function (mixed $limit, int $p
 test('a cursor cannot add a parameter', function () {
     expect(ruleQuery(['state' => 'open', 'cursor' => '2&state=MERGED']))->toBe('state=OPEN&page=2%26state%3DMERGED&pagelen=30');
 });
+
+const RULE_PR = ['id' => 1, 'title' => 'T', 'state' => 'OPEN', 'links' => ['html' => ['href' => 'x']], 'source' => ['branch' => ['name' => 'f']], 'destination' => ['branch' => ['name' => 'main']], 'description' => '', 'created_on' => 'x', 'updated_on' => 'x'];
+
+/** @return array{0: BitbucketProvider, 1: ArrayObject} */
+function ruleAnswering(array $body): array
+{
+    $history = new ArrayObject;
+    $stack = HandlerStack::create(new MockHandler([new Response(200, [], json_encode($body, JSON_THROW_ON_ERROR))]));
+    $stack->push(Middleware::history($history));
+
+    return [new BitbucketProvider(new Client(['handler' => $stack])), $history];
+}
+
+test('a draft is opened as a draft', function () {
+    [$provider, $history] = ruleAnswering(['draft' => true] + RULE_PR);
+    $review = $provider->createReview(RULE_REF, ['title' => 'T', 'sourceBranch' => 'f', 'targetBranch' => 'main', 'draft' => true]);
+
+    expect($review['state'])->toBe('draft')
+        ->and(json_decode((string) $history[0]['request']->getBody(), true)['draft'])->toBeTrue();
+});
+
+test('any other draft value sends no draft field', function (array $draft) {
+    [$provider, $history] = ruleAnswering(RULE_PR);
+    $review = $provider->createReview(RULE_REF, ['title' => 'T', 'sourceBranch' => 'f', 'targetBranch' => 'main'] + $draft);
+
+    expect($review['state'])->toBe('open')
+        ->and(json_decode((string) $history[0]['request']->getBody(), true))->not->toHaveKey('draft');
+})->with(['absent' => [[]], 'false' => [['draft' => false]], 'null' => [['draft' => null]], 'text' => [['draft' => 'false']]]);
+
+test('only an open pull request reads as a draft', function (string $state, mixed $draft, string $expected) {
+    $pull = ['state' => $state, 'draft' => $draft] + RULE_PR;
+
+    expect(ruleAnswering($pull)[0]->getReview(RULE_REF, 1)['state'])->toBe($expected)
+        ->and(ruleAnswering(['values' => [$pull]])[0]->listReviews(RULE_REF)['items'][0]['state'])->toBe($expected);
+})->with([
+    ['OPEN', true, 'draft'], ['OPEN', false, 'open'], ['OPEN', null, 'open'], ['OPEN', 'true', 'open'],
+    ['MERGED', true, 'merged'], ['DECLINED', true, 'closed'], ['SUPERSEDED', true, 'closed'],
+]);

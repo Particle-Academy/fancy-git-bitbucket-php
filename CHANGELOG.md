@@ -34,6 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A draft is a draft.** `createReview` ignored `draft`, so the pull request opened
+  ready to merge; it now sends Bitbucket's `draft` field when `draft` is true. An open
+  pull request Bitbucket marks as a draft now has the state `draft`, where it read
+  as `open`. `['state' => 'open']` still lists both, as in the GitHub adapter.
+
+  **What you must do:** if you compare a returned state with `open`, also accept
+  `draft` where you want drafts included.
 - **`limit` is held to 10 to 50 in `listReviews`.** It was sent as given.
   Atlassian documents 10 to 100 for its lists in general and says an individual
   list may differ; the pull request list answers 400 `Invalid pagelen` above 50. A

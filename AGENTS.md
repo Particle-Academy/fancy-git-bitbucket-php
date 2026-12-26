@@ -44,6 +44,8 @@ $providers = (new ProviderRegistry)->register($bitbucket);
 - `listReviews` with no `state` lists every state; `open` and `draft` list the open
   ones. `limit` is held to 10 to 50 (default 30): the pull request list refuses
   more than 50.
+- `createReview` with `'draft' => true` opens a draft, and an open pull request that is
+  a draft has the state `draft`.
 
 ## Traps
 
