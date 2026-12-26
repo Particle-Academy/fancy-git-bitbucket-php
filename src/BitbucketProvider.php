@@ -19,8 +19,84 @@ final class BitbucketProvider implements GitProvider
     /** The wait before retry n is n times this. */
     public const RETRY_DELAY_MS = 100;
 
-    /** @param string|callable():string|null $token */
-    public function __construct(private readonly ClientInterface $client, private readonly mixed $token = null, private readonly string $baseUrl = 'https://api.bitbucket.org/2.0') {}
+    private const DEFAULT_PAGE_LENGTH = 30;
+
+    /** Bitbucket documents 10 as the least `pagelen` and 100 as the most, over all its lists. */
+    private const MIN_PAGE_LENGTH = 10;
+
+    /** The pull request list takes less than the general 100: it answers 400 "Invalid pagelen" above 50. */
+    private const MAX_PAGE_LENGTH = 50;
+
+    /** Every state of a pull request. Bitbucket lists only OPEN ones when it is given none. */
+    private const ALL_STATES = ['OPEN', 'MERGED', 'DECLINED', 'SUPERSEDED'];
+
+    private readonly string $baseUrl;
+
+    /**
+     * @param  ClientInterface  $client  sends the requests, each to an absolute
+     *                                   URL under `$baseUrl`; a `base_uri` of
+     *                                   its own is not used
+     * @param  string|callable():string|null  $token
+     * @param  string  $baseUrl  https only
+     */
+    public function __construct(private readonly ClientInterface $client, #[\SensitiveParameter] private readonly mixed $token = null, #[\SensitiveParameter] string $baseUrl = 'https://api.bitbucket.org/2.0')
+    {
+        $this->baseUrl = self::normalizeBaseUrl($baseUrl);
+    }
+
+    /**
+     * Validate a base URL and return its canonical form: https, a lower-case
+     * host, an optional port and path, and no trailing slash.
+     *
+     * @throws GitException invalid_argument. The URL is deliberately NOT echoed,
+     *                      because a rejected URL may be one carrying a password
+     */
+    public static function normalizeBaseUrl(#[\SensitiveParameter] string $url): string
+    {
+        // Control characters, whitespace and backslashes first: parsers disagree
+        // about all three, and a URL two parsers read differently is how a
+        // request reaches a host other than the one that was checked.
+        if ($url === '' || preg_match('/[\x00-\x20\x7F\\\\]/', $url) === 1) {
+            throw self::invalid('The Bitbucket base URL is empty or contains whitespace, control characters or a backslash.');
+        }
+
+        $separator = strpos($url, '://');
+        if ($separator === false || $separator === 0) {
+            throw self::invalid('The Bitbucket base URL must be an absolute https URL, such as https://api.bitbucket.org/2.0.');
+        }
+        if (strtolower(substr($url, 0, $separator)) !== 'https') {
+            throw self::invalid('The Bitbucket base URL must use https. Over plain http the access token is readable by anything on the network path.');
+        }
+        if (strpbrk($url, '?#') !== false) {
+            throw self::invalid('The Bitbucket base URL must not contain a query string or fragment.');
+        }
+
+        [$authority, $path] = explode('/', substr($url, $separator + 3), 2) + [1 => ''];
+        if (str_contains($authority, '@')) {
+            throw self::invalid('The Bitbucket base URL must not contain credentials. Pass the token as the token argument.');
+        }
+
+        $authority = strtolower($authority);
+        if (preg_match('/^(\[[^\]]*\]|[^:]*)(?::([0-9]{1,5}))?\z/', $authority, $match) !== 1
+            || (isset($match[2]) && ((int) $match[2] < 1 || (int) $match[2] > 65535))) {
+            throw self::invalid('The Bitbucket base URL does not have a valid host name and port.');
+        }
+        $isHostname = preg_match('/^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?)*\z/', $match[1]) === 1;
+        $isIpv6 = str_starts_with($match[1], '[') && filter_var(substr($match[1], 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
+        if (! $isHostname && ! $isIpv6) {
+            throw self::invalid('The Bitbucket base URL does not have a valid host name and port.');
+        }
+
+        // Plain segments only: no percent-encoding, no empty or dot segments.
+        $path = rtrim($path, '/');
+        foreach ($path === '' ? [] : explode('/', $path) as $segment) {
+            if (preg_match('/^[A-Za-z0-9._~-]+\z/', $segment) !== 1 || trim($segment, '.') === '') {
+                throw self::invalid('The Bitbucket base URL path may only be made of plain segments, such as /2.0.');
+            }
+        }
+
+        return 'https://'.$authority.($path === '' ? '' : '/'.$path);
+    }
 
     public function kind(): string { return 'bitbucket'; }
 
@@ -40,9 +116,30 @@ final class BitbucketProvider implements GitProvider
 
     public function listReviews(array $ref, array $query = []): array
     {
-        $state = match ($query['state'] ?? null) { 'merged' => 'MERGED', 'closed' => 'DECLINED', default => 'OPEN' };
-        $data = $this->request('GET', '/repositories/'.$this->key($ref).'/pullrequests', ['query' => ['state' => $state, 'page' => $query['cursor'] ?? 1, 'pagelen' => $query['limit'] ?? 30]]);
+        $states = match ($query['state'] ?? '') { '' => self::ALL_STATES, 'merged' => ['MERGED'], 'closed' => ['DECLINED'], default => ['OPEN'] };
+        // A string, not an array: Bitbucket wants `state` repeated, and PHP's
+        // query builder would name them `state[0]`, `state[1]`.
+        $parameters = 'state='.implode('&state=', $states).'&'.http_build_query(['page' => $query['cursor'] ?? 1, 'pagelen' => self::pageLength($query['limit'] ?? null)], '', '&', PHP_QUERY_RFC3986);
+        $data = $this->request('GET', '/repositories/'.$this->key($ref).'/pullrequests', ['query' => $parameters]);
         return ['items' => array_map($this->mapReview(...), $data['values']), 'nextCursor' => self::nextPage($data['next'] ?? null), 'total' => $data['size'] ?? null];
+    }
+
+    /**
+     * The `pagelen` for a pull request list, held to what Bitbucket accepts.
+     * A whole number written as a string counts as a number, because a limit often
+     * comes from a query string; anything else that is not a number is the
+     * default.
+     */
+    private static function pageLength(mixed $limit): int
+    {
+        if (is_string($limit) && preg_match('/^-?[0-9]+\z/', $limit) === 1) {
+            $limit = (int) $limit;
+        }
+        if ((! is_int($limit) && ! is_float($limit)) || is_nan((float) $limit)) {
+            return self::DEFAULT_PAGE_LENGTH;
+        }
+
+        return (int) max(self::MIN_PAGE_LENGTH, min(self::MAX_PAGE_LENGTH, $limit));
     }
 
     /** The page number in Bitbucket's `next` URL, which is the cursor; null on the last page. */
@@ -140,7 +237,7 @@ final class BitbucketProvider implements GitProvider
 
         for ($attempt = 0; ; $attempt++) {
             try {
-                $response = $this->client->request($method, rtrim($this->baseUrl, '/').$path, $options);
+                $response = $this->client->request($method, $this->baseUrl.$path, $options);
             } catch (GuzzleException $e) {
                 // Message only, scrubbed: the exception's request carries the
                 // credential header, and its message may quote it.
@@ -161,6 +258,11 @@ final class BitbucketProvider implements GitProvider
         }
 
         return json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    private static function invalid(string $message): GitException
+    {
+        return new GitException(GitErrorCode::InvalidArgument, $message);
     }
 
     /** Remove this exact token from text, whatever its shape. A server can echo it back. */

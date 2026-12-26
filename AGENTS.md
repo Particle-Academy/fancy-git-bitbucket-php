@@ -41,9 +41,14 @@ $providers = (new ProviderRegistry)->register($bitbucket);
   normalized arrays.
 - `identify($remote)` returns a ref only for `bitbucket.org` remotes, otherwise
   `null`.
+- `listReviews` with no `state` lists every state; `open` and `draft` list the open
+  ones. `limit` is held to 10 to 50 (default 30): the pull request list refuses
+  more than 50.
 
 ## Traps
 
+- **The base URL must be `https`**, with no credentials, query or fragment. Anything
+  else throws `invalid_argument`, and the message does not repeat the URL.
 - **Bitbucket Cloud only.** Bitbucket Data Center is a separate future adapter
   and is not supported here.
 - No issue methods: this adapter does not implement fancy-git's
