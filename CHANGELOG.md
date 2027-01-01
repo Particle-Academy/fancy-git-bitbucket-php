@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2027-01-01
+
+### Security
+
+- **Security change that stops HTTP-configured setups:** the base address must
+  use HTTPS without credentials, query or fragment. Over plain HTTP the access
+  token is readable by anything on the network path. **Consumer action:** switch
+  to HTTPS and replace the token previously used with an HTTP base address.
+- Requests remain on the configured origin across redirects, bounded to five
+  hops. Same-origin redirects keep Guzzle's behavior, including writes and an
+  app's strict setting/callback. Errors omit addresses, request bodies and
+  credentials. A custom client that ignores Guzzle's request options must do its
+  own redirect check. Update this package and its locked dependencies when
+  handling remote API responses.
+- Repository/ref operands and token values are checked before requesting.
+  Guzzle's minimum is 7.17.4 for the response-header parsing advisory
+  GHSA-q8xj-qg45-4pvq, which can affect redirects in this adapter. The local lock
+  uses 7.19.1 with the existing promises/PSR-7 updates it requires. Also update
+  `particle-academy/fancy-git` to 0.2.2 on this line, or 0.5.0 and later; its
+  compatibility range is unchanged. No PHP minimum change or new dependency.
+
 ### Changed
 
 - Widened the `particle-academy/fancy-git` requirement from `^0.1.0` to `>=0.1 <2.0`, so a sibling
