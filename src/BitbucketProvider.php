@@ -8,6 +8,8 @@ use FancyGit\Error\GitErrorCode;
 use FancyGit\Error\GitException;
 use FancyGit\Provider\GitProvider;
 use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Exception\TooManyRedirectsException;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriComparator;
 use GuzzleHttp\Psr7\UriResolver;
@@ -226,11 +228,7 @@ final class BitbucketProvider implements GitProvider
      */
     private function request(string $method, string $path, #[\SensitiveParameter] array $options = []): array
     {
-        try {
-            $token = is_callable($this->token) ? ($this->token)() : $this->token;
-        } catch (\Throwable) {
-            throw new GitException(GitErrorCode::Unknown, 'The Bitbucket token supplier could not be completed. Nothing was sent.');
-        }
+        $token = is_callable($this->token) ? ($this->token)() : $this->token;
         // Null or '' is anonymous, as before. Anything else must be visible
         // ASCII: a stray newline would otherwise reach the PSR-7 header check,
         // whose exception message quotes the whole header, token included.
@@ -250,10 +248,15 @@ final class BitbucketProvider implements GitProvider
                 if ($response->getStatusCode() >= 300 && $response->getStatusCode() < 400 && $response->hasHeader('Location')) {
                     self::assertSameOrigin(new Uri($this->baseUrl.$path), UriResolver::resolve(new Uri($this->baseUrl.$path), new Uri($response->getHeaderLine('Location'))));
                 }
-            } catch (\Throwable) {
-                // Client exceptions and traces may carry the full request,
-                // credentials or a private write body. Keep no client chain.
-                throw new GitException(GitErrorCode::Unknown, 'The Bitbucket API request could not be completed safely.');
+            } catch (TooManyRedirectsException) {
+                throw new GitException(GitErrorCode::Unknown, 'The Bitbucket API answered with too many redirects. They were not followed beyond five hops. Check the base URL.');
+            } catch (GuzzleException $e) {
+                // Keep the useful connection reason, without the credential or
+                // the client's exception chain and request object.
+                $reason = self::scrub($e->getMessage(), $secret);
+                unset($e);
+
+                throw new GitException(GitErrorCode::Unknown, "Bitbucket request {$what} could not be completed: {$reason}");
             }
             $status = $response->getStatusCode();
             if ($method !== 'GET' || $status < 500 || $status > 599 || $attempt >= self::GET_RETRIES) {
@@ -291,7 +294,7 @@ final class BitbucketProvider implements GitProvider
     private static function assertSameOrigin(#[\SensitiveParameter] UriInterface $from, #[\SensitiveParameter] UriInterface $to): void
     {
         if (UriComparator::isCrossOrigin($from, $to)) {
-            throw new GitException(GitErrorCode::Unknown, 'The Bitbucket API redirect was refused.');
+            throw new GitException(GitErrorCode::Unknown, 'The Bitbucket API answered with a redirect to another address. It was not followed. Check the base URL.');
         }
     }
 
