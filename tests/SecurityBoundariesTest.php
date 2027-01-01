@@ -136,21 +136,41 @@ final class SecurityBoundariesTest extends TestCase
     {
         $client = $this->createMock(ClientInterface::class);
         $request = new Request('GET', self::API, ['Authorization' => 'Bearer '.self::TOKEN]);
-        $client->expects(self::once())->method('request')->willThrowException(new ConnectException(self::TOKEN, $request));
+        $client->expects(self::once())->method('request')->willThrowException(new ConnectException('DNS lookup failed '.self::TOKEN, $request));
         $error = $this->caught(static fn () => (new BitbucketProvider($client, self::TOKEN))->repository(self::REF));
         self::assertStringNotContainsString(self::TOKEN, $error->getMessage());
         self::assertNull($error->getPrevious());
         self::assertFalse(method_exists($error, 'getRequest'));
+        self::assertStringContainsString('DNS lookup failed', $error->getMessage());
+        self::assertStringContainsString('GET /repositories/team/app', $error->getMessage());
     }
 
-    public function test_a_failed_token_supplier_does_not_reveal_its_error(): void
+    public function test_an_app_token_supplier_keeps_its_exception_type_and_instance(): void
     {
         $client = $this->createMock(ClientInterface::class);
         $client->expects(self::never())->method('request');
-        $supplier = static fn () => throw new \RuntimeException(self::TOKEN);
-        $error = $this->caught(static fn () => (new BitbucketProvider($client, $supplier))->repository(self::REF));
-        self::assertStringNotContainsString(self::TOKEN, $error->getMessage());
-        self::assertNull($error->getPrevious());
+        $failure = new \DomainException('Example application credential lookup failed');
+        $supplier = static fn () => throw $failure;
+        self::assertSame($failure, $this->caught(static fn () => (new BitbucketProvider($client, $supplier))->repository(self::REF)));
+    }
+
+    public function test_an_app_redirect_callback_keeps_its_exception_type_and_instance(): void
+    {
+        $history = [];
+        $failure = new \DomainException('Example application redirect callback failed');
+        $client = $this->client($history, [new Response(302, ['Location' => '/2.0/renamed'])], [
+            'allow_redirects' => ['on_redirect' => static fn () => throw $failure],
+        ]);
+        self::assertSame($failure, $this->caught(static fn () => (new BitbucketProvider($client, self::TOKEN))->repository(self::REF)));
+        self::assertCount(1, $history);
+    }
+
+    public function test_an_app_client_keeps_its_non_guzzle_exception(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $failure = new \DomainException('Example application client failed');
+        $client->expects(self::once())->method('request')->willThrowException($failure);
+        self::assertSame($failure, $this->caught(static fn () => (new BitbucketProvider($client, self::TOKEN))->repository(self::REF)));
     }
 
     public function test_ordinary_https_output_and_authorization_are_unchanged(): void
@@ -213,6 +233,8 @@ final class SecurityBoundariesTest extends TestCase
         $error = $this->caught(fn () => $this->operation($provider, $method));
         self::assertInstanceOf(GitException::class, $error);
         self::assertCount(1, $history);
+        self::assertStringContainsString('redirect', $error->getMessage());
+        self::assertStringContainsString('base URL', $error->getMessage());
         self::assertStringNotContainsString($target, $error->getMessage());
         self::assertStringNotContainsString(self::TOKEN, $error->getMessage());
         self::assertStringNotContainsString('Example private note', $error->getMessage());

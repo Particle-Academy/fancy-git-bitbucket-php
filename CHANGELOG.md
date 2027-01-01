@@ -19,8 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to HTTPS and replace the token previously used with an HTTP base address.
 - Requests remain on the configured origin across redirects, bounded to five
   hops. Same-origin redirects keep Guzzle's behavior, including writes and an
-  app's strict setting/callback. Errors omit addresses, request bodies and
-  credentials. A custom client that ignores Guzzle's request options must do its
+  app's strict setting/callback. Redirect refusals identify the cause without
+  addresses, request bodies or credentials. Connection failures keep their reason
+  with the token scrubbed and no client exception chain. Exceptions from app code
+  pass through unchanged. A custom client that ignores Guzzle's request options must do its
   own redirect check. Update this package and its locked dependencies when
   handling remote API responses.
 - Repository/ref operands and token values are checked before requesting.
