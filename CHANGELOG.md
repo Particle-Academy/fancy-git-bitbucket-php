@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2027-01-01
+
+### Security
+
+- API redirects stay on the configured scheme, host and effective port, with
+  at most five hops. Same-origin redirects retain Guzzle's behavior for reads
+  and writes, including an app's strict setting and redirect callback. Request
+  and token-supplier errors no longer retain client exception text or chains.
+  **Consumer action:** update the adapter and its locked dependencies. Update
+  `particle-academy/fancy-git` to 0.2.2 on its maintenance line, or 0.5.0 and later.
+  A custom `ClientInterface` implementation that ignores Guzzle request options
+  must enforce its own redirect boundary. No dependency or platform floor changes.
+
 ## [0.4.0] - 2026-12-26
 
 ### Security

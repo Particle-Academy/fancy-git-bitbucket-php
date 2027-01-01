@@ -5,6 +5,11 @@
 Bitbucket Cloud implementation of the Fancy Git provider contract. Bitbucket
 Data Center is intentionally a separate future adapter.
 
+API redirects stay on the configured origin (scheme, host and effective port),
+with at most five hops. Same-origin write redirects keep Guzzle's strict mode
+and callback. A custom `ClientInterface` that ignores Guzzle request options
+must enforce its own redirect boundary. See [AGENTS.md](./AGENTS.md).
+
 <!-- fancy-agents-note:start -->
 > **For agents.** This package is listed on the Fancy MCP catalog server at
 > `https://ui.particle.academy/mcp` (streamable HTTP, no API key; MCP id `fancy-ui`),

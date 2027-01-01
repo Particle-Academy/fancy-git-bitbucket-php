@@ -49,6 +49,13 @@ $providers = (new ProviderRegistry)->register($bitbucket);
 
 ## Traps
 
+- Requests follow at most five redirects, each on the same scheme, host and
+  effective port. An app's strict mode and callback still apply to same-origin
+  redirects, including writes. Disabling redirects on the client still works.
+  Other `ClientInterface` implementations are supported, but a client that
+  ignores Guzzle request options must enforce its own redirect checks.
+- Request and token-supplier errors use fixed messages and retain no client
+  exception chain. HTTP response errors keep their existing fancy-git codes.
 - **The base URL must be `https`**, with no credentials, query or fragment. Anything
   else throws `invalid_argument`, and the message does not repeat the URL.
 - **Bitbucket Cloud only.** Bitbucket Data Center is a separate future adapter

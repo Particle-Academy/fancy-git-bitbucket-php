@@ -342,16 +342,16 @@
         },
         {
             "name": "particle-academy/fancy-git",
-            "version": "v0.2.0",
+            "version": "v0.2.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Particle-Academy/fancy-git-php.git",
-                "reference": "dffdd0302c6584aeac7e5e4d22df4c4096f3d715"
+                "reference": "721459ff26b7c8bec4a67037024e1cf4c328358b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Particle-Academy/fancy-git-php/zipball/dffdd0302c6584aeac7e5e4d22df4c4096f3d715",
-                "reference": "dffdd0302c6584aeac7e5e4d22df4c4096f3d715",
+                "url": "https://api.github.com/repos/Particle-Academy/fancy-git-php/zipball/721459ff26b7c8bec4a67037024e1cf4c328358b",
+                "reference": "721459ff26b7c8bec4a67037024e1cf4c328358b",
                 "shasum": ""
             },
             "require": {
@@ -385,7 +385,7 @@
                 "issues": "https://github.com/Particle-Academy/fancy-git-php/issues",
                 "source": "https://github.com/Particle-Academy/fancy-git-php"
             },
-            "time": "2026-07-31T19:03:57+00:00"
+            "time": "2027-01-01T14:56:31+00:00"
         },
         {
             "name": "psr/http-client",
